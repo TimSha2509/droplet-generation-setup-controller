@@ -14,9 +14,7 @@ from types import TracebackType
 import serial
 from loguru import logger
 
-_LINE_RE = re.compile(
-    r"^\s*(?P<sign>[+-])?\s*(?P<value>\d+(?:\.\d+)?)\s*(?P<unit>[a-zA-Z]+)?\s*$"
-)
+_LINE_RE = re.compile(r"^\s*(?P<sign>[+-])?\s*(?P<value>\d+(?:\.\d+)?)\s*(?P<unit>[a-zA-Z]+)?\s*$")
 
 
 class SartoriusScale:
@@ -62,7 +60,6 @@ class SartoriusScale:
         if self._ser is None:
             raise RuntimeError("Scale is not open")
         self._ser.reset_input_buffer()
-        self._ser.readline()
 
         deadline = time.monotonic() + self._read_window_s
         while time.monotonic() < deadline:
