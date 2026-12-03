@@ -86,6 +86,10 @@ _PUMP_LOG_INTERVAL_S = 5.0
 _SCOPE_LOG_INTERVAL_S = 15.0
 
 
+class _SessionStoppedError(RuntimeError):
+    """A stop was requested before the controller opened devices."""
+
+
 class Orchestrator:
     def __init__(
         self,
@@ -139,6 +143,8 @@ class Orchestrator:
                 status, failure_reason = ExperimentStatus.FAILED, "worker thread reported error"
         except KeyboardInterrupt:
             status, failure_reason = ExperimentStatus.ABORTED, "interrupted by Ctrl-C"
+        except _SessionStoppedError as error:
+            status, failure_reason = self._final_status_after_break(), str(error)
         except Exception as error:
             self._log.exception("orchestrator crashed")
             status, failure_reason = ExperimentStatus.FAILED, str(error)
@@ -212,7 +218,7 @@ class Orchestrator:
         self, exp: ExperimentDirectory
     ) -> Iterator[tuple[queue.Queue[SetSpeedCommand], FunctionGenerator]]:
         if self._stop.is_set():
-            raise RuntimeError("orchestrator session has already been stopped")
+            raise _SessionStoppedError("stop requested before opening devices")
         cmd_q: queue.Queue[SetSpeedCommand] = queue.Queue()
         threads: list[threading.Thread] = []
         with ExitStack() as stack:

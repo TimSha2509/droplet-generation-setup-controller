@@ -161,6 +161,20 @@ def test_ctrl_c_aborts_cleanly(minimal_config: ExperimentConfig) -> None:
     assert result.status is ExperimentStatus.ABORTED
 
 
+def test_stop_before_open_is_a_clean_abort(minimal_config: ExperimentConfig) -> None:
+    state = ExperimentState()
+    devices = _build_devices(state)
+    orchestrator = Orchestrator(config=minimal_config, devices=devices, state=state)
+    orchestrator.request_stop()
+
+    result = orchestrator.run()
+
+    assert result.status is ExperimentStatus.ABORTED
+    fg = devices["function_generator"]
+    assert isinstance(fg, FakeFunctionGenerator)
+    assert fg.calls == []
+
+
 def test_installed_sigint_handler_aborts_run(minimal_config: ExperimentConfig) -> None:
     class InterruptingCamera(FakeCamera):
         def trigger_capture(self) -> None:
