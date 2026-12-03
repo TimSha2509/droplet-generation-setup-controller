@@ -43,14 +43,15 @@ def test_read_weight_parses_print_line() -> None:
     fake.reset_input_buffer.assert_called_once()
 
 
-def test_read_weight_discards_first_line_after_flush() -> None:
+def test_read_weight_uses_first_fresh_line_after_flush() -> None:
     fake = MagicMock()
-    fake.readline.side_effect = [b"48.05 g\r\n", b"+   648.05 g\r\n"]
+    fake.readline.return_value = b"+   648.05 g\r\n"
     with (
         patch("droplet_lab.devices.scale_sartorius.serial.Serial", return_value=fake),
         SartoriusScale(port="COM5", read_window_s=0.25) as scale,
     ):
         assert scale.read_weight_g() == 648.05
+    fake.readline.assert_called_once()
 
 
 def test_read_weight_skips_invalid_lines_until_valid() -> None:

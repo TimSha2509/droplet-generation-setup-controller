@@ -1,0 +1,54 @@
+experiment_id: example_flow_rate
+nozzle_id: 2.5mm_A
+
+vibrometer:
+  factor_um_per_v: 5120
+
+sweep:
+  target_mass_flows_g_per_h: [100, 200, 300]
+  frequencies_hz: [3.0, 6.0, 10.0]
+  amplitudes_vpp: [2.0, 3.0]
+  hold_s: 120
+  random: false
+
+flow_rate:
+  model_path: ./DATA/flow_rate_calibration.json
+  calibration_start_rpm: 50
+  calibration_steps: 4
+  calibration_step_rpm: 400
+  pre_measurement_run_s: 30
+  measurement_s: 100
+  median_samples: 4
+  median_sample_interval_s: 5
+  allow_extrapolation: true
+
+timing:
+  stabilization_rpm_change_s: 10
+  stabilization_freq_change_s: 0.5
+  stabilization_amp_change_s: 0.5
+  image_interval_s: 0.5
+  camera_latency_tolerance_s: 0.1
+  wait_time_camera: 0
+
+limits:
+  max_speed_rpm: 1600
+
+devices:
+  pump:
+    port: COM3
+    baudrate: 9600
+  oscilloscope:
+    visa_resource: "USB0::0x2A8D::0x1778::MY55440264::0::INSTR"
+  camera:
+    digicam_url: "http://localhost:5513"
+  function_generator:
+    port: COM7
+    channel: 1
+  scale:
+    enabled: true
+    port: COM4
+    baudrate: 1200
+    interval_s: 5
+
+output:
+  base_dir: ./DATA

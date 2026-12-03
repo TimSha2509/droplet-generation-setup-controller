@@ -56,6 +56,7 @@ class ScaleWorker:
                             set_amplitude_vpp=snap.set_amplitude_vpp,
                             weight_g=self._scale.read_weight_g(),
                             target_displacement_um=snap.target_displacement_um,
+                            target_mass_flow_g_per_h=snap.target_mass_flow_g_per_h,
                         )
                     )
                     next_log = now + self._interval

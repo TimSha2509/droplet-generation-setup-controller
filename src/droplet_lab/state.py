@@ -43,6 +43,7 @@ class ExperimentStateSnapshot:
     set_frequency_hz: float | None = None
     set_amplitude_vpp: float | None = None
     target_displacement_um: float | None = None
+    target_mass_flow_g_per_h: float | None = None
 
 
 class ExperimentState:
@@ -82,6 +83,11 @@ class ExperimentState:
         with self._lock:
             return self._snapshot.target_displacement_um
 
+    @property
+    def target_mass_flow_g_per_h(self) -> float | None:
+        with self._lock:
+            return self._snapshot.target_mass_flow_g_per_h
+
     def update(
         self,
         *,
@@ -90,6 +96,7 @@ class ExperimentState:
         set_frequency_hz: float,
         set_amplitude_vpp: float,
         target_displacement_um: float | None = None,
+        target_mass_flow_g_per_h: float | None = None,
     ) -> None:
         with self._lock:
             self._snapshot = replace(
@@ -99,6 +106,7 @@ class ExperimentState:
                 set_frequency_hz=set_frequency_hz,
                 set_amplitude_vpp=set_amplitude_vpp,
                 target_displacement_um=target_displacement_um,
+                target_mass_flow_g_per_h=target_mass_flow_g_per_h,
             )
 
     def snapshot(self) -> ExperimentStateSnapshot:

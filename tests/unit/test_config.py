@@ -11,6 +11,7 @@ from droplet_lab.config import (
     DevicesConfig,
     DisplacementConfig,
     ExperimentConfig,
+    FlowRateConfig,
     FunctionGeneratorConfig,
     OscilloscopeConfig,
     OutputConfig,
@@ -138,8 +139,38 @@ def test_displacement_config_defaults() -> None:
     assert cfg.calibration_start_hz == 10.0
     assert cfg.calibration_stop_hz == 120.0
     assert cfg.calibration_step_hz == 10.0
+    assert cfg.calibration_min_voltage_vpp is None
     assert cfg.measurement_s == 10.0
     assert cfg.validation_threshold_percent == 10.0
+    assert cfg.allow_extrapolation is False
+
+
+def test_flow_rate_config_defaults() -> None:
+    cfg = FlowRateConfig()
+    assert cfg.calibration_steps == 3
+    assert cfg.pre_measurement_run_s == 30.0
+    assert cfg.measurement_s == 100.0
+    assert cfg.median_samples == 4
+    assert cfg.median_sample_interval_s == 5.0
+    assert cfg.allow_extrapolation is False
+
+
+def test_target_flow_sweep_requires_model_path(tmp_path: Path) -> None:
+    data = _minimal_dict(tmp_path)
+    data["sweep"].pop("speeds_rpm")
+    data["sweep"]["target_mass_flows_g_per_h"] = [100.0]
+    with pytest.raises(ValidationError, match=r"flow_rate\.model_path"):
+        ExperimentConfig.model_validate(data)
+
+
+def test_target_flow_sweep_validates_with_model_path(tmp_path: Path) -> None:
+    data = _minimal_dict(tmp_path)
+    data["sweep"].pop("speeds_rpm")
+    data["sweep"]["target_mass_flows_g_per_h"] = [100.0]
+    data["flow_rate"] = {"model_path": str(tmp_path / "flow.json")}
+    cfg = ExperimentConfig.model_validate(data)
+    assert cfg.sweep.speeds_rpm is None
+    assert cfg.sweep.target_mass_flows_g_per_h == [100.0]
 
 
 def test_speed_above_limit_rejected(tmp_path: Path) -> None:
@@ -273,3 +304,38 @@ def test_sweep_config_standalone() -> None:
     s = SweepConfig(speeds_rpm=[200], frequencies_hz=[20.0], amplitudes_vpp=[3.0], hold_s=1.0)
     assert s.speeds_rpm == [200]
     assert s.random is False
+
+
+def test_frequency_interval_expands_inclusively() -> None:
+    sweep = SweepConfig(
+        speeds_rpm=[200], frequency_interval_hz=(2.8, 3.0),
+        frequency_resolution_hz=0.1, amplitudes_vpp=[1.0], hold_s=1.0,
+    )
+    assert sweep.measurement_frequencies_hz() == [2.8, 2.9, 3.0]
+
+
+def test_frequency_interval_requires_exact_resolution() -> None:
+    with pytest.raises(ValidationError, match="divide the frequency interval"):
+        SweepConfig(
+            speeds_rpm=[200], frequency_interval_hz=(2.8, 3.0),
+            frequency_resolution_hz=0.15, amplitudes_vpp=[1.0], hold_s=1.0,
+        )
+
+
+def test_relative_displacements_are_fractions_up_to_one() -> None:
+    sweep = SweepConfig(
+        speeds_rpm=[200], frequencies_hz=[10.0],
+        relative_displacements=[0.5, 1.0], hold_s=1.0,
+    )
+    assert sweep.relative_displacements == [0.5, 1.0]
+    with pytest.raises(ValidationError, match=r"at most 1\.0"):
+        SweepConfig(
+            speeds_rpm=[200], frequencies_hz=[10.0],
+            relative_displacements=[1.1], hold_s=1.0,
+        )
+
+
+def test_screening_yaml_validates() -> None:
+    cfg = load_experiment(Path("experiments/DoE_Screening.yaml"))
+    assert cfg.sweep.measurement_frequencies_hz() == [2.8, 2.9, 3.0]
+    assert cfg.sweep.relative_displacements == [0.5, 1.0]

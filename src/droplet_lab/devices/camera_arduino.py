@@ -16,6 +16,7 @@ _ARDUINO_POST_READY_SETTLE_S = 0.5
 _SHUTTER_PROTOCOL_VERSION = "shutter-v2"
 _SHUTTER_COMMAND_RETRIES = 4
 _SHUTTER_RETRY_DELAY_S = 0.2
+_SERIAL_READ_POLL_S = 0.1
 
 
 class DigiCamArduinoCamera:
@@ -43,7 +44,10 @@ class DigiCamArduinoCamera:
         self._serial = serial.Serial(
             self._shutter_port,
             baudrate=self._shutter_baudrate,
-            timeout=self._shutter_read_timeout_s,
+            # Keep this fixed while the port is open. Reconfiguring a Windows
+            # serial timeout immediately after a write can corrupt transfers on
+            # some USB-UART drivers. Overall deadlines are enforced below.
+            timeout=min(_SERIAL_READ_POLL_S, self._shutter_read_timeout_s),
             write_timeout=self._shutter_read_timeout_s,
         )
         self._wait_until_ready()
@@ -96,11 +100,9 @@ class DigiCamArduinoCamera:
             if remaining_s <= 0:
                 detail = f"; ignored: {ignored}" if ignored else ""
                 raise TimeoutError(f"timed out waiting for Arduino {context}{detail}")
-            self._serial.timeout = remaining_s
             raw = cast(bytes, self._serial.readline())
             if not raw:
-                detail = f"; ignored: {ignored}" if ignored else ""
-                raise TimeoutError(f"timed out waiting for Arduino {context}{detail}")
+                continue
             response = raw.decode("ascii", errors="replace").strip()
             if not response:
                 continue
@@ -113,30 +115,24 @@ class DigiCamArduinoCamera:
         if self._serial is None:
             raise RuntimeError("camera shutter serial port is not open")
         deadline = time.monotonic() + _ARDUINO_STARTUP_GRACE_S
-        original_timeout = self._serial.timeout
         ignored: list[str] = []
-        try:
-            while True:
-                remaining_s = deadline - time.monotonic()
-                if remaining_s <= 0:
-                    detail = f"; ignored: {ignored}" if ignored else ""
-                    raise TimeoutError(
-                        "timed out waiting for Arduino READY shutter-v2"
-                        f"{detail}; upload the v2 shutter sketch"
-                    )
-                self._serial.timeout = max(0.0, min(0.1, remaining_s))
-                raw = cast(bytes, self._serial.readline())
-                if not raw:
-                    continue
-                line = raw.decode("ascii", errors="replace").strip()
-                if not line:
-                    continue
-                if line == f"READY {_SHUTTER_PROTOCOL_VERSION}":
-                    return
-                ignored.append(line)
-                self._log.debug("Arduino shutter startup line: {}", line)
-        finally:
-            self._serial.timeout = original_timeout
+        while True:
+            if time.monotonic() >= deadline:
+                detail = f"; ignored: {ignored}" if ignored else ""
+                raise TimeoutError(
+                    "timed out waiting for Arduino READY shutter-v2"
+                    f"{detail}; upload the v2 shutter sketch"
+                )
+            raw = cast(bytes, self._serial.readline())
+            if not raw:
+                continue
+            line = raw.decode("ascii", errors="replace").strip()
+            if not line:
+                continue
+            if line == f"READY {_SHUTTER_PROTOCOL_VERSION}":
+                return
+            ignored.append(line)
+            self._log.debug("Arduino shutter startup line: {}", line)
 
     def _ping(self) -> None:
         self._send_nonce_command(verb="ping")

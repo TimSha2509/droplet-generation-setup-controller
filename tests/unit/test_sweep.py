@@ -149,3 +149,28 @@ def test_displacement_sweep_requires_resolved_amplitudes() -> None:
             displacements_um=[1000.0],
             hold_s=1.0,
         )
+
+
+def test_relative_displacement_sweep_uses_resolved_absolute_targets() -> None:
+    combos = expand_sweep(
+        speeds_rpm=[200], frequencies_hz=[10.0],
+        relative_displacements=[0.5, 1.0],
+        resolved_displacements_um={(10.0, 0.5): 1500.0, (10.0, 1.0): 3000.0},
+        resolved_amplitudes_vpp={(10.0, 1500.0): 1.5, (10.0, 3000.0): 3.0},
+        hold_s=1.0,
+    )
+    assert [combo.target_displacement_um for combo in combos] == [1500.0, 3000.0]
+    assert [combo.amplitude_vpp for combo in combos] == [1.5, 3.0]
+
+
+def test_target_mass_flow_sweep_uses_resolved_speeds() -> None:
+    combos = expand_sweep(
+        target_mass_flows_g_per_h=[100.0, 200.0],
+        resolved_speeds_rpm={100.0: 300, 200.0: 600},
+        frequencies_hz=[10.0],
+        amplitudes_vpp=[2.0],
+        hold_s=1.0,
+    )
+    assert [combo.set_speed_rpm for combo in combos] == [300, 600]
+    assert [combo.target_mass_flow_g_per_h for combo in combos] == [100.0, 200.0]
+    assert [combo.changed for combo in combos] == ["initial", "rpm"]

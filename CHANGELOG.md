@@ -1,5 +1,55 @@
 # Changelog
 
+## Unreleased - 2026-12-03
+
+Compared with `origin/codex/changelog-controller-updates` at `059bbd0`.
+The local branch and fetched GitHub branch had no committed differences;
+this entry describes the local working-tree changes.
+
+### Added
+
+- Added `droplet calibrate-flow-rate` to calibrate pump RPM against source-vessel
+  weight loss, fit a linear mass-flow model with an intercept and R2, and export
+  timestamped JSON, CSV, and JPG artifacts while maintaining a latest-model JSON.
+- Added target mass-flow sweeps resolved to RPM with calibrated-range and pump
+  speed checks. Target mass flow is carried through experiment state, CSV rows,
+  and step metadata.
+- Added lower-median weight-window selection using the selected readings' own
+  timestamps, scale-read retries, paired-flow percentile bars, and compatibility
+  with older flow models without stored sampling windows.
+- Added inclusive frequency intervals with an exact resolution, relative
+  displacement targets, and optional baseline measurements with generator output
+  disabled. Baselines participate in deterministic sweep randomization.
+- Added configurable minimum displacement-calibration voltage, optional
+  extrapolation below the calibrated displacement range, and per-frequency JPG
+  calibration plots showing accepted/rejected points, fitted lines, and R2.
+- Added interactive iterative voltage adjustment for displacement-validation
+  failures, bounded by iteration count, minimum voltage step, and safe voltage
+  limits. Successful corrections apply to the current run without replacing the
+  calibration model.
+- Added flow-rate and screening experiment examples, an Arduino IDE-compatible
+  shutter sketch directory, and regression coverage for calibration, sweep axes,
+  baseline execution, serial behavior, and metadata.
+
+### Changed
+
+- Kept Arduino serial read timeouts fixed while the port is open, using polling
+  and overall deadlines to avoid Windows USB-UART timeout reconfiguration issues.
+- Stopped discarding the first scale line after clearing its input buffer.
+- Updated experiment configurations and documentation for the expanded sweep and
+  calibration options; added Matplotlib and its locked dependencies for plots.
+- Changed configured output/model path normalization to preserve symlink paths
+  and added alternate artifact filenames when calibration outputs are locked.
+
+### Validation
+
+- `uv run --extra dev pytest -q`: 243 passed, 2 failed. The full-sweep integration
+  test expects eight combinations but the current mini YAML defines two; the
+  screening YAML test expects 2.8–3.0 Hz but the example now defines 8–15 Hz.
+- Repository checks report 5 Ruff lint errors, 16 files needing formatting, and
+  10 mypy errors (camera-worker logger typing and displacement test doubles).
+- `git diff --check` passed. Real hardware was not exercised.
+
 ## Unreleased - 2026-06-24
 
 ### Changed

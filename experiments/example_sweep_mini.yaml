@@ -10,6 +10,7 @@ sweep:
   amplitudes_vpp: [2.0]
   hold_s: 50
   random: false
+  base_measurement: false  # Add a measurement with generator output disabled per pump setting
 
 timing:
   stabilization_rpm_change_s: 10
@@ -31,7 +32,7 @@ devices:
   camera:
     digicam_url: "http://localhost:5513"
     trigger_backend: arduino
-    shutter_port: COM3
+    shutter_port: COM8
     shutter_baudrate: 9600
     shutter_pulse_ms: 300
   function_generator:

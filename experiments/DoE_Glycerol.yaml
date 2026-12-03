@@ -1,15 +1,44 @@
-experiment_id: TEST_DoE_Timestamp_Glycerol_90
-nozzle_id: 2.5mm_A
+experiment_id: TEST_DoE_260803_Glycerol_87
+nozzle_id: G12_A
 
 vibrometer:
   factor_um_per_v: 5120
 
 sweep:
-  speeds_rpm:     [200]
-  frequencies_hz: [3.0, 6.0, 30.0]
-  amplitudes_vpp: [2.0, 3.0, 4.0]
-  hold_s: 100
-  random: false
+  target_mass_flows_g_per_h: [300]
+  frequencies_hz: [2.88]
+  displacements_um: [2500, 5500]
+  hold_s: 250
+  random: true
+
+displacement:
+  model_path: ./DATA/displacement_calibration.json
+  max_voltage_table_path: W:\PROMOTION_SHARIFSOLTANI_VERKAPSELUNG_DFG_TH1817_9_1_MT\VIBROMETER\CALIBRATION_V2\MaxDisplacement_init.csv
+  amplifier_gain: 2.0
+  calibration_start_hz: 2.8
+  calibration_stop_hz: 3.0
+  calibration_step_hz: 0.1
+  calibration_min_voltage_vpp: 0.2
+  voltage_steps: 4
+  measurement_s: 10.0
+  scope_interval_s: 0.5
+  validation_enabled: true
+  validation_threshold_percent: 10.0
+  allow_extrapolation: true
+  validation_threshold_percent: 10.0
+  validation_max_iterations: 8
+  validation_min_voltage_step_vpp: 0.01
+
+flow_rate:
+  model_path: ./DATA/flow_rate_calibration.json
+  calibration_start_rpm: 50
+  calibration_steps: 10
+  calibration_step_rpm: 75
+  pre_measurement_run_s: 30
+  measurement_s: 60
+  median_samples: 4
+  median_sample_interval_s: 5
+  allow_extrapolation: true
 
 timing:
   stabilization_rpm_change_s: 10
@@ -20,7 +49,7 @@ timing:
   wait_time_camera: 0.0
 
 limits:
-  max_speed_rpm: 1600
+  max_speed_rpm: 1700
 
 devices:
   pump:

@@ -32,7 +32,8 @@ from droplet_lab.devices.base import (
     Pump,
     Scale,
 )
-from droplet_lab.displacement import resolve_sweep_displacements
+from droplet_lab.displacement import resolve_sweep_displacements, resolve_sweep_relative_targets
+from droplet_lab.flow_rate import resolve_sweep_mass_flows
 from droplet_lab.logging_setup import setup_logging
 from droplet_lab.state import (
     CameraStatus,
@@ -84,6 +85,7 @@ class Orchestrator:
         devices: DeviceBundle,
         state: ExperimentState,
         install_signal_handler: bool = False,
+        resolved_amplitudes_vpp: dict[tuple[float, float], float] | None = None,
     ) -> None:
         self._cfg = config
         self._devices = devices
@@ -91,6 +93,7 @@ class Orchestrator:
         self._stop = threading.Event()
         self._error = threading.Event()
         self._install_signal_handler = install_signal_handler
+        self._resolved_amplitudes_vpp = resolved_amplitudes_vpp
         self._log = logger.bind(component="orchestrator")
         self._initial_weight_g: float | None = None
 
@@ -146,6 +149,7 @@ class Orchestrator:
                             set_amplitude_vpp=None,
                             weight_g=self._initial_weight_g,
                             target_displacement_um=None,
+                            target_mass_flow_g_per_h=None,
                         )
                     )
                     self._write_experiment_json(exp, status=ExperimentStatus.RUNNING)
@@ -157,8 +161,18 @@ class Orchestrator:
                 fg.enable_output(False)
 
                 combos = expand_sweep(
-                    speeds_rpm=list(self._cfg.sweep.speeds_rpm),
-                    frequencies_hz=list(self._cfg.sweep.frequencies_hz),
+                    speeds_rpm=(
+                        list(self._cfg.sweep.speeds_rpm)
+                        if self._cfg.sweep.speeds_rpm is not None
+                        else None
+                    ),
+                    target_mass_flows_g_per_h=(
+                        list(self._cfg.sweep.target_mass_flows_g_per_h)
+                        if self._cfg.sweep.target_mass_flows_g_per_h is not None
+                        else None
+                    ),
+                    resolved_speeds_rpm=resolve_sweep_mass_flows(self._cfg),
+                    frequencies_hz=self._cfg.sweep.measurement_frequencies_hz(),
                     amplitudes_vpp=(
                         list(self._cfg.sweep.amplitudes_vpp)
                         if self._cfg.sweep.amplitudes_vpp is not None
@@ -169,9 +183,20 @@ class Orchestrator:
                         if self._cfg.sweep.displacements_um is not None
                         else None
                     ),
-                    resolved_amplitudes_vpp=resolve_sweep_displacements(self._cfg),
+                    relative_displacements=(
+                        list(self._cfg.sweep.relative_displacements)
+                        if self._cfg.sweep.relative_displacements is not None
+                        else None
+                    ),
+                    resolved_amplitudes_vpp=(
+                        self._resolved_amplitudes_vpp
+                        if self._resolved_amplitudes_vpp is not None
+                        else resolve_sweep_displacements(self._cfg)
+                    ),
+                    resolved_displacements_um=resolve_sweep_relative_targets(self._cfg),
                     hold_s=self._cfg.sweep.hold_s,
                     randomize=self._cfg.sweep.random,
+                    base_measurement=self._cfg.sweep.base_measurement,
                 )
                 first = combos[0]
                 self._state.update(
@@ -180,6 +205,7 @@ class Orchestrator:
                     set_frequency_hz=first.frequency_hz,
                     set_amplitude_vpp=first.amplitude_vpp,
                     target_displacement_um=first.target_displacement_um,
+                    target_mass_flow_g_per_h=first.target_mass_flow_g_per_h,
                 )
                 first_folder = exp.create_combo_folder(first)
 
@@ -282,16 +308,20 @@ class Orchestrator:
                     set_frequency_hz=combo.frequency_hz,
                     set_amplitude_vpp=combo.amplitude_vpp,
                     target_displacement_um=combo.target_displacement_um,
+                    target_mass_flow_g_per_h=combo.target_mass_flow_g_per_h,
                 )
 
             if combo.changed in ("initial", "rpm"):
                 cmd_q.put(SetSpeedCommand(rpm=combo.set_speed_rpm))
 
-            if combo.changed in ("initial", "rpm", "freq"):
-                fg.set_frequency_hz(combo.frequency_hz)
-            fg.set_amplitude_vpp(combo.amplitude_vpp)
-            if execution_index == 0:
-                fg.enable_output(True)
+            if combo.frequency_hz == 0.0:
+                fg.enable_output(False)
+            else:
+                if combo.changed in ("initial", "rpm", "freq"):
+                    fg.set_frequency_hz(combo.frequency_hz)
+                fg.set_amplitude_vpp(combo.amplitude_vpp)
+                if execution_index == 0 or combos[execution_index - 1].frequency_hz == 0.0:
+                    fg.enable_output(True)
 
             step_meta = self._initial_step_meta(combo)
             self._write_step_json(step_folder, step_meta)
@@ -415,6 +445,7 @@ class Orchestrator:
             "set_frequency_hz": combo.frequency_hz,
             "set_amplitude_vpp": combo.amplitude_vpp,
             "target_displacement_um": combo.target_displacement_um,
+            "target_mass_flow_g_per_h": combo.target_mass_flow_g_per_h,
             "changed": combo.changed,
             "hold_s": combo.hold_s,
             "stabilization_s": self._stabilization_for(combo.changed),
@@ -457,6 +488,7 @@ class Orchestrator:
                 n_captures=int(step_meta.get("captures", 0)),
                 failure_reason=failure_reason,
                 target_displacement_um=combo.target_displacement_um,
+                target_mass_flow_g_per_h=combo.target_mass_flow_g_per_h,
             )
         )
 

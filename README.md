@@ -193,6 +193,33 @@ prompts you to confirm that gain before calibration or validation. The CSV
 `max. Voltage [V]` values are amplifier-side voltages, so the function generator
 limit is half that value and never above the global `9.5 Vpp` cap.
 
+If validation exceeds `validation_threshold_percent`, an interactive run offers
+to adjust the voltage for every failing frequency/displacement point. Successful
+corrections are used for the current experiment without overwriting the
+calibration model. `validation_max_iterations` and
+`validation_min_voltage_step_vpp` bound the adjustment, and the model's
+frequency-dependent safe voltage limit is always enforced.
+
+**Calibrate and run by target mass flow:**
+
+```bash
+uv run droplet calibrate-flow-rate experiments/example_flow_rate.yaml
+uv run droplet run experiments/example_flow_rate.yaml
+```
+
+Flow-rate calibration measures source-vessel weight loss at an RPM grid, fits
+a line with an intercept, reports R2, and writes JSON, CSV, and JPG artifacts.
+Each start/end sampling window selects the middle reading by weight, or the
+lower of the two middle readings for an even sample count. The flow calculation
+uses those readings' own timestamps; window scheduling still uses the window
+center. Graph error bars show the 25th–75th percentiles of flows calculated from
+start/end readings paired by acquisition order. These estimates overlap across
+the measurement period; the bars are not confidence intervals or measurements
+of flow variation at separate intervals. Older models without sample windows
+still render their measured points and fit, without percentile bars.
+Target mass flows are resolved to RPM and recorded as
+`target_mass_flow_g_per_h` in each `step.json`.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |

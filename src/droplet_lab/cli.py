@@ -40,10 +40,13 @@ from droplet_lab.devices import (
 )
 from droplet_lab.displacement import (
     ValidationResult,
+    iteratively_adjust_displacement_targets,
     resolve_sweep_displacements,
+    resolve_sweep_relative_targets,
     run_displacement_calibration,
     validate_displacement_targets,
 )
+from droplet_lab.flow_rate import resolve_sweep_mass_flows, run_flow_rate_calibration
 from droplet_lab.orchestrator import DeviceBundle, Orchestrator
 from droplet_lab.state import ExperimentState, ExperimentStatus
 from droplet_lab.sweep import expand_sweep
@@ -76,9 +79,17 @@ def _combo_count(cfg: ExperimentConfig) -> int:
     actuation_count = len(
         cfg.sweep.amplitudes_vpp
         if cfg.sweep.amplitudes_vpp is not None
-        else cfg.sweep.displacements_um or []
+        else cfg.sweep.displacements_um or cfg.sweep.relative_displacements or []
     )
-    return len(cfg.sweep.speeds_rpm) * len(cfg.sweep.frequencies_hz) * actuation_count
+    pump_count = len(
+        cfg.sweep.speeds_rpm
+        if cfg.sweep.speeds_rpm is not None
+        else cfg.sweep.target_mass_flows_g_per_h or []
+    )
+    return pump_count * (
+        len(cfg.sweep.measurement_frequencies_hz()) * actuation_count
+        + int(cfg.sweep.base_measurement)
+    )
 
 
 def _confirm_amplifier_gain(cfg: ExperimentConfig, *, no_confirm: bool) -> None:
@@ -215,15 +226,18 @@ def run(
 
     n_combos = _combo_count(cfg)
     resolved_amplitudes = resolve_sweep_displacements(cfg)
-    actuation_text = (
-        f"amp={list(cfg.sweep.amplitudes_vpp)} Vpp"
-        if cfg.sweep.amplitudes_vpp is not None
-        else f"disp={list(cfg.sweep.displacements_um or [])} um"
-    )
+    resolved_speeds = resolve_sweep_mass_flows(cfg)
+    if cfg.sweep.amplitudes_vpp is not None:
+        actuation_text = f"amp={list(cfg.sweep.amplitudes_vpp)} Vpp"
+    elif cfg.sweep.displacements_um is not None:
+        actuation_text = f"disp={list(cfg.sweep.displacements_um)} um"
+    else:
+        actuation_text = f"relative_disp={list(cfg.sweep.relative_displacements or [])}"
     typer.echo(f"Experiment: {cfg.experiment_id}  nozzle={cfg.nozzle_id}")
     typer.echo(
-        f"Sweep: rpm={list(cfg.sweep.speeds_rpm)}  "
-        f"freq={list(cfg.sweep.frequencies_hz)} Hz  "
+        f"Sweep: "
+        f"{('rpm=' + str(list(cfg.sweep.speeds_rpm))) if cfg.sweep.speeds_rpm is not None else ('flow=' + str(list(cfg.sweep.target_mass_flows_g_per_h or [])) + ' g/h')}  "
+        f"freq={cfg.sweep.measurement_frequencies_hz()} Hz  "
         f"{actuation_text}  "
         f"hold={cfg.sweep.hold_s} s  random={cfg.sweep.random}  "
         f"({n_combos} combinations)"
@@ -233,32 +247,50 @@ def run(
 
     if dry_run:
         for c in expand_sweep(
-            speeds_rpm=list(cfg.sweep.speeds_rpm),
-            frequencies_hz=list(cfg.sweep.frequencies_hz),
+            speeds_rpm=(list(cfg.sweep.speeds_rpm) if cfg.sweep.speeds_rpm is not None else None),
+            target_mass_flows_g_per_h=(
+                list(cfg.sweep.target_mass_flows_g_per_h)
+                if cfg.sweep.target_mass_flows_g_per_h is not None
+                else None
+            ),
+            resolved_speeds_rpm=resolved_speeds,
+            frequencies_hz=cfg.sweep.measurement_frequencies_hz(),
             amplitudes_vpp=(
                 list(cfg.sweep.amplitudes_vpp) if cfg.sweep.amplitudes_vpp is not None else None
             ),
             displacements_um=(
                 list(cfg.sweep.displacements_um) if cfg.sweep.displacements_um is not None else None
             ),
+            relative_displacements=(
+                list(cfg.sweep.relative_displacements)
+                if cfg.sweep.relative_displacements is not None
+                else None
+            ),
             resolved_amplitudes_vpp=resolved_amplitudes,
+            resolved_displacements_um=resolve_sweep_relative_targets(cfg),
             hold_s=cfg.sweep.hold_s,
             randomize=cfg.sweep.random,
+            base_measurement=cfg.sweep.base_measurement,
         ):
             disp_text = (
                 ""
                 if c.target_displacement_um is None
                 else f"  target={c.target_displacement_um:g}um"
             )
+            flow_text = (
+                ""
+                if c.target_mass_flow_g_per_h is None
+                else f"  target_flow={c.target_mass_flow_g_per_h:g}g/h"
+            )
             typer.echo(
                 f"  combo {c.combo_index:03d}: rpm={c.set_speed_rpm}  "
                 f"freq={c.frequency_hz}Hz  amp={c.amplitude_vpp}Vpp  "
-                f"{disp_text}  (changed={c.changed})"
+                f"{disp_text}{flow_text}  (changed={c.changed})"
             )
         typer.echo("--dry-run: not executing")
         return
 
-    if cfg.sweep.displacements_um is not None and (
+    if (cfg.sweep.displacements_um is not None or cfg.sweep.relative_displacements is not None) and (
         cfg.displacement.validation_enabled or validate_displacement
     ):
         _confirm_amplifier_gain(cfg, no_confirm=no_confirm)
@@ -284,7 +316,24 @@ def run(
                 resolved=resolved_amplitudes or {},
                 state=validation_state,
             )
-        _print_validation_results(results)
+            _print_validation_results(results)
+            if any(result.warning for result in results) and not no_confirm:
+                adjust = typer.confirm(
+                    "Validation warnings exceeded the threshold. "
+                    "Iteratively adjust their voltages?",
+                    default=False,
+                )
+                if adjust:
+                    results = iteratively_adjust_displacement_targets(
+                        cfg=cfg,
+                        fg=validation_fg,
+                        scope=validation_scope,
+                        results=results,
+                        resolved=resolved_amplitudes or {},
+                        state=validation_state,
+                    )
+                    typer.echo("Validation after iterative voltage adjustment:")
+                    _print_validation_results(results)
         if any(result.warning for result in results) and not no_confirm:
             typer.confirm("Validation warnings exceeded the threshold. Continue?", abort=True)
 
@@ -309,6 +358,7 @@ def run(
         devices=devices,
         state=state,
         install_signal_handler=True,
+        resolved_amplitudes_vpp=resolved_amplitudes,
     ).run()
 
     typer.echo(f"\nresult: {result.status.value}")
@@ -376,6 +426,65 @@ def calibrate_displacement(
     )
     typer.echo(f"model: {model_path}")
     typer.echo(f"csv: {csv_path}")
+
+
+@app.command("calibrate-flow-rate")
+def calibrate_flow_rate(
+    yaml_path: Path,
+    simulate: Annotated[
+        bool,
+        typer.Option("--simulate", help="Use fake pump and scale"),
+    ] = False,
+    simulate_only: Annotated[
+        str | None,
+        typer.Option(
+            "--simulate-only",
+            help="Comma-separated list of devices to mock; calibration uses pump,scale",
+        ),
+    ] = None,
+    output_dir: Annotated[
+        Path | None,
+        typer.Option(help="Override output.base_dir"),
+    ] = None,
+    no_confirm: Annotated[
+        bool,
+        typer.Option("--no-confirm", help="Skip the start confirmation"),
+    ] = False,
+) -> None:
+    """Create a pump RPM to mass-flow calibration from scale measurements."""
+    cfg = load_experiment(yaml_path)
+    if output_dir is not None:
+        cfg = cfg.model_copy(update={"output": OutputConfig(base_dir=output_dir)})
+    fakes = _parse_simulate_only(simulate_only)
+    if simulate:
+        fakes = {"pump", "scale"}
+    if not cfg.devices.scale.enabled:
+        raise typer.BadParameter("devices.scale.enabled must be true for flow-rate calibration")
+    speeds = [
+        cfg.flow_rate.calibration_start_rpm + index * cfg.flow_rate.calibration_step_rpm
+        for index in range(cfg.flow_rate.calibration_steps)
+    ]
+    typer.echo(
+        f"Flow-rate calibration: rpm={speeds}  pre-run="
+        f"{cfg.flow_rate.pre_measurement_run_s:g}s  measurement="
+        f"{cfg.flow_rate.measurement_s:g}s  median={cfg.flow_rate.median_samples} samples "
+        f"every {cfg.flow_rate.median_sample_interval_s:g}s"
+    )
+    if not no_confirm:
+        typer.confirm("Start flow-rate calibration now?", abort=True)
+    with ExitStack() as stack:
+        pump = stack.enter_context(build_pump(cfg.devices.pump, simulate="pump" in fakes))
+        scale = stack.enter_context(build_scale(cfg.devices.scale, simulate="scale" in fakes))
+        model, model_path, csv_path, graph_path = run_flow_rate_calibration(
+            cfg=cfg, pump=pump, scale=scale
+        )
+    typer.echo(
+        f"fit: flow_g_per_h={model.slope_g_per_h_per_rpm:.6g}*rpm"
+        f"+{model.intercept_g_per_h:.6g}  R2={model.r_squared:.6f}"
+    )
+    typer.echo(f"model: {model_path}")
+    typer.echo(f"csv: {csv_path}")
+    typer.echo(f"graph: {graph_path}")
 
 
 @app.command()

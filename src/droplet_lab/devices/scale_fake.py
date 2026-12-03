@@ -37,3 +37,7 @@ class FakeScale:
 
     def advance(self, seconds: float) -> None:
         self._weight += self._rate * seconds
+
+    def set_simulated_rate_for_rpm(self, rpm: int) -> None:
+        """Model source-vessel loss with a linear 1 g/h per RPM relationship."""
+        self._rate = -float(rpm) / 3600.0

@@ -89,6 +89,7 @@ class PumpWorker:
                                 actual_speed_rpm=self._pump.get_actual_speed_rpm(),
                                 temperature_c=self._pump.get_temperature_c(),
                                 target_displacement_um=snap.target_displacement_um,
+                                target_mass_flow_g_per_h=snap.target_mass_flow_g_per_h,
                             )
                         )
                     next_log = now + self._log_interval_s

@@ -35,12 +35,17 @@ class VibrometerConfig(_StrictModel):
 
 
 class SweepConfig(_StrictModel):
-    speeds_rpm: Annotated[list[PositiveInt], Field(min_length=1)]
-    frequencies_hz: Annotated[list[PositiveFloat], Field(min_length=1)]
+    speeds_rpm: Annotated[list[PositiveInt], Field(min_length=1)] | None = None
+    target_mass_flows_g_per_h: Annotated[list[PositiveFloat], Field(min_length=1)] | None = None
+    frequencies_hz: Annotated[list[PositiveFloat], Field(min_length=1)] | None = None
+    frequency_interval_hz: tuple[PositiveFloat, PositiveFloat] | None = None
+    frequency_resolution_hz: PositiveFloat | None = None
     amplitudes_vpp: Annotated[list[PositiveFloat], Field(min_length=1)] | None = None
     displacements_um: Annotated[list[PositiveFloat], Field(min_length=1)] | None = None
+    relative_displacements: Annotated[list[float], Field(min_length=1)] | None = None
     hold_s: PositiveFloat
     random: bool = False
+    base_measurement: bool = False
 
     @field_validator("amplitudes_vpp")
     @classmethod
@@ -58,10 +63,59 @@ class SweepConfig(_StrictModel):
     def _exactly_one_actuation_axis(self) -> SweepConfig:
         has_amplitudes = self.amplitudes_vpp is not None
         has_displacements = self.displacements_um is not None
-        if has_amplitudes == has_displacements:
+        has_relative = self.relative_displacements is not None
+        if sum((has_amplitudes, has_displacements, has_relative)) != 1:
             raise ValueError(
-                "exactly one of sweep.amplitudes_vpp or sweep.displacements_um is required"
+                "exactly one of sweep.amplitudes_vpp, sweep.displacements_um, or "
+                "sweep.relative_displacements is required"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _frequency_axis_valid(self) -> SweepConfig:
+        has_values = self.frequencies_hz is not None
+        has_interval = self.frequency_interval_hz is not None
+        if has_values == has_interval:
+            raise ValueError(
+                "exactly one of sweep.frequencies_hz or sweep.frequency_interval_hz is required"
+            )
+        if has_interval != (self.frequency_resolution_hz is not None):
+            raise ValueError(
+                "sweep.frequency_resolution_hz is required with frequency_interval_hz and "
+                "must not be used with frequencies_hz"
+            )
+        if has_interval:
+            assert self.frequency_interval_hz is not None
+            if self.frequency_interval_hz[1] < self.frequency_interval_hz[0]:
+                raise ValueError("frequency_interval_hz stop must be >= start")
+            self.measurement_frequencies_hz()
+        return self
+
+    @field_validator("relative_displacements")
+    @classmethod
+    def _relative_displacements_in_range(cls, value: list[float] | None) -> list[float] | None:
+        if value is not None and any(relative <= 0 or relative > 1 for relative in value):
+            raise ValueError("relative displacements must be greater than 0 and at most 1.0")
+        return value
+
+    def measurement_frequencies_hz(self) -> list[float]:
+        if self.frequencies_hz is not None:
+            return [float(value) for value in self.frequencies_hz]
+        assert self.frequency_interval_hz is not None
+        assert self.frequency_resolution_hz is not None
+        start, stop = map(float, self.frequency_interval_hz)
+        resolution = float(self.frequency_resolution_hz)
+        count = int((stop - start) / resolution + 1e-9)
+        values = [round(start + index * resolution, 12) for index in range(count + 1)]
+        if values[-1] < stop - 1e-9:
+            raise ValueError("frequency_resolution_hz must divide the frequency interval exactly")
+        values[-1] = stop
+        return values
+
+    @model_validator(mode="after")
+    def _exactly_one_pump_axis(self) -> SweepConfig:
+        if (self.speeds_rpm is None) == (self.target_mass_flows_g_per_h is None):
+            raise ValueError("exactly one pump axis is required")
         return self
 
 
@@ -124,23 +178,54 @@ class DisplacementConfig(_StrictModel):
     calibration_start_hz: PositiveFloat = 10.0
     calibration_stop_hz: PositiveFloat = 120.0
     calibration_step_hz: PositiveFloat = 10.0
+    calibration_min_voltage_vpp: Annotated[float, Field(gt=0, lt=MAX_AMPLITUDE_VPP)] | None = None
     voltage_steps: Annotated[int, Field(ge=2)] = 5
     measurement_s: PositiveFloat = 10.0
     scope_interval_s: PositiveFloat = 0.5
     validation_enabled: bool = False
     validation_threshold_percent: PositiveFloat = 10.0
+    validation_max_iterations: Annotated[int, Field(ge=1)] = 8
+    validation_min_voltage_step_vpp: Annotated[float, Field(gt=0, lt=MAX_AMPLITUDE_VPP)] = 0.01
+    allow_extrapolation: bool = False
 
     @field_validator("model_path", "max_voltage_table_path", mode="after")
     @classmethod
     def _resolve_optional_path(cls, value: Path | None) -> Path | None:
         if value is None:
             return value
-        return value.expanduser().resolve()
+        return value.expanduser().absolute()
 
     @model_validator(mode="after")
     def _calibration_range_valid(self) -> DisplacementConfig:
         if self.calibration_stop_hz < self.calibration_start_hz:
             raise ValueError("displacement.calibration_stop_hz must be >= calibration_start_hz")
+        return self
+
+
+class FlowRateConfig(_StrictModel):
+    model_path: Path | None = None
+    calibration_start_rpm: PositiveInt = 300
+    calibration_steps: Annotated[int, Field(ge=2)] = 3
+    calibration_step_rpm: PositiveInt = 300
+    pre_measurement_run_s: NonNegativeFloat = 30.0
+    measurement_s: PositiveFloat = 100.0
+    median_samples: Annotated[int, Field(ge=1)] = 4
+    median_sample_interval_s: PositiveFloat = 5.0
+    allow_extrapolation: bool = False
+
+    @field_validator("model_path", mode="after")
+    @classmethod
+    def _resolve_optional_path(cls, value: Path | None) -> Path | None:
+        return None if value is None else value.expanduser().absolute()
+
+    @model_validator(mode="after")
+    def _measurement_long_enough_for_windows(self) -> FlowRateConfig:
+        window_s = (self.median_samples - 1) * self.median_sample_interval_s
+        if self.measurement_s < window_s:
+            raise ValueError(
+                "flow_rate.measurement_s must be at least the duration of one median window "
+                f"({window_s:g}s)"
+            )
         return self
 
 
@@ -158,7 +243,7 @@ class OutputConfig(_StrictModel):
     @field_validator("base_dir", mode="after")
     @classmethod
     def _resolve(cls, value: Path) -> Path:
-        return value.expanduser().resolve()
+        return value.expanduser().absolute()
 
 
 class ExperimentConfig(_StrictModel):
@@ -169,13 +254,14 @@ class ExperimentConfig(_StrictModel):
     timing: TimingConfig
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
     displacement: DisplacementConfig = Field(default_factory=DisplacementConfig)
+    flow_rate: FlowRateConfig = Field(default_factory=FlowRateConfig)
     devices: DevicesConfig
     output: OutputConfig
 
     @model_validator(mode="after")
     def _speeds_within_limits(self) -> ExperimentConfig:
         max_rpm = self.limits.max_speed_rpm
-        for i, rpm in enumerate(self.sweep.speeds_rpm):
+        for i, rpm in enumerate(self.sweep.speeds_rpm or []):
             if rpm > max_rpm:
                 raise ValueError(
                     f"sweep.speeds_rpm[{i}]={rpm} exceeds limits.max_speed_rpm={max_rpm}"
@@ -183,8 +269,19 @@ class ExperimentConfig(_StrictModel):
         return self
 
     @model_validator(mode="after")
+    def _flow_mode_requires_model_path(self) -> ExperimentConfig:
+        if self.sweep.target_mass_flows_g_per_h is not None and self.flow_rate.model_path is None:
+            raise ValueError(
+                "flow_rate.model_path is required when using sweep.target_mass_flows_g_per_h"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _displacement_mode_requires_model_path(self) -> ExperimentConfig:
-        if self.sweep.displacements_um is not None and self.displacement.model_path is None:
+        if (
+            self.sweep.displacements_um is not None
+            or self.sweep.relative_displacements is not None
+        ) and self.displacement.model_path is None:
             raise ValueError(
                 "displacement.model_path is required when using sweep.displacements_um"
             )

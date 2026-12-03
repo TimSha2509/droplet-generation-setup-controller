@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 from typer.testing import CliRunner
@@ -8,8 +9,10 @@ from droplet_lab.displacement import (
     CalibrationCurve,
     CalibrationMeasurement,
     CalibrationModel,
+    ValidationResult,
     save_calibration_model,
 )
+from droplet_lab.state import ExperimentStatus
 
 runner = CliRunner()
 
@@ -170,12 +173,51 @@ def test_run_validation_prints_warning_table(tmp_path: Path) -> None:
     assert "WARNING" in res.output
 
 
+def test_run_can_iteratively_adjust_failed_validation_points(tmp_path: Path, monkeypatch) -> None:
+    yml = _write_minimal_yaml(tmp_path)
+    model_path = tmp_path / "model.json"
+    _write_model(model_path)
+    data = yaml.safe_load(yml.read_text())
+    data["sweep"].pop("amplitudes_vpp")
+    data["sweep"]["displacements_um"] = [2000.0]
+    data["displacement"] = {"model_path": str(model_path), "validation_enabled": True}
+    yml.write_text(yaml.safe_dump(data))
+    warning = ValidationResult(20.0, 2000.0, 2.0, 1500.0, 500.0, 25.0, True)
+    captured = {}
+    monkeypatch.setattr(
+        "droplet_lab.cli.validate_displacement_targets", lambda **_kwargs: [warning]
+    )
+
+    def adjust(**kwargs):
+        kwargs["resolved"][(20.0, 2000.0)] = 2.5
+        return [ValidationResult(20.0, 2000.0, 2.5, 2000.0, 0.0, 0.0, False, 1)]
+
+    class FakeOrchestrator:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def run(self):
+            directory = SimpleNamespace(root=tmp_path)
+            return SimpleNamespace(
+                status=ExperimentStatus.COMPLETED,
+                experiment_dir=directory,
+                failure_reason=None,
+            )
+
+    monkeypatch.setattr("droplet_lab.cli.iteratively_adjust_displacement_targets", adjust)
+    monkeypatch.setattr("droplet_lab.cli.Orchestrator", FakeOrchestrator)
+    result = runner.invoke(app, ["run", str(yml), "--simulate", "--no-tui"], input="y\ny\ny\n")
+
+    assert result.exit_code == 0, result.output
+    assert "Iteratively adjust their voltages?" in result.output
+    assert "Validation after iterative voltage adjustment" in result.output
+    assert captured["resolved_amplitudes_vpp"][(20.0, 2000.0)] == 2.5
+
+
 def test_calibrate_displacement_simulated_writes_model_and_csv(tmp_path: Path) -> None:
     limits_path = tmp_path / "limits.csv"
     limits_path.write_text(
-        "Frequency [Hz];max. Voltage [V]\n"
-        "10.0;4.0\n"
-        "20.0;4.0\n",
+        "Frequency [Hz];max. Voltage [V]\n10.0;4.0\n20.0;4.0\n",
         encoding="utf-8",
     )
 
@@ -199,6 +241,10 @@ def test_calibrate_displacement_simulated_writes_model_and_csv(tmp_path: Path) -
 
     assert res.exit_code == 0, res.output
     assert model_path.exists()
+    graph_folders = list(tmp_path.glob("*__displacement_calibration_graphs"))
+    assert len(graph_folders) == 1
+    graph = graph_folders[0] / "displacement_calibration_10Hz.jpg"
+    assert graph.exists()
     assert model_path.with_suffix(".csv").exists()
     assert "calibrated 1 frequencies" in res.output
 

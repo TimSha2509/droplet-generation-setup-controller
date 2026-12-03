@@ -16,6 +16,13 @@ from droplet_lab.displacement import (
     CalibrationModel,
     save_calibration_model,
 )
+from droplet_lab.flow_rate import (
+    FlowRateMeasurement,
+    fit_calibration,
+)
+from droplet_lab.flow_rate import (
+    save_calibration_model as save_flow_rate_calibration_model,
+)
 from droplet_lab.orchestrator import DeviceBundle, Orchestrator, OrchestratorResult
 from droplet_lab.state import ExperimentState, ExperimentStatus, StepStatus
 from droplet_lab.storage import combo_folder_name
@@ -52,6 +59,26 @@ def _run(
 def _load_mini(tmp_path: Path) -> ExperimentConfig:
     cfg = load_experiment(Path("experiments/example_sweep_mini.yaml"))
     return cfg.model_copy(update={"output": OutputConfig(base_dir=tmp_path)})
+
+
+def test_base_measurement_disables_output_and_resumes_oscillation(minimal_config) -> None:
+    cfg = minimal_config.model_copy(update={
+        "sweep": minimal_config.sweep.model_copy(update={"base_measurement": True}),
+    })
+    devices = _build_devices(ExperimentState())
+    result = _run(cfg, devices)
+    assert result.status is ExperimentStatus.COMPLETED
+    fg = devices["function_generator"]
+    assert isinstance(fg, FakeFunctionGenerator)
+    assert fg.calls == [
+        ("set_sine",), ("enable_output", False), ("enable_output", False),
+        ("set_frequency_hz", 20.0), ("set_amplitude_vpp", 3.0), ("enable_output", True),
+    ]
+    folders = sorted((result.experiment_dir.root / "steps").iterdir())
+    base = json.loads((folders[0] / "step.json").read_text())
+    assert base["set_frequency_hz"] == base["set_amplitude_vpp"] == 0
+    assert base["target_displacement_um"] == 0
+    assert base["captures"] > 0
 
 
 class RecordingWaitOrchestrator(Orchestrator):
@@ -442,7 +469,7 @@ def test_displacement_sweep_resolves_voltage_and_records_target(
     assert meta["target_displacement_um"] == 2000.0
     assert meta["set_amplitude_vpp"] == 2.0
     runs_row = (result.experiment_dir.root / "runs.csv").read_text().splitlines()[1]
-    assert runs_row.endswith(";2000.0")
+    assert runs_row.endswith(";2000.0;")
 
 
 def test_combo_folder_exists_before_state_advances(
@@ -457,6 +484,7 @@ def test_combo_folder_exists_before_state_advances(
             set_frequency_hz: float,
             set_amplitude_vpp: float,
             target_displacement_um: float | None = None,
+            target_mass_flow_g_per_h: float | None = None,
         ) -> None:
             if combo_index > 1:
                 expected = combo_folder_name(
@@ -469,6 +497,7 @@ def test_combo_folder_exists_before_state_advances(
                 set_frequency_hz=set_frequency_hz,
                 set_amplitude_vpp=set_amplitude_vpp,
                 target_displacement_um=target_displacement_um,
+                target_mass_flow_g_per_h=target_mass_flow_g_per_h,
             )
 
     cfg = minimal_config.model_copy(
@@ -484,3 +513,37 @@ def test_combo_folder_exists_before_state_advances(
     result = Orchestrator(config=cfg, devices=devices, state=state).run()
 
     assert result.status is ExperimentStatus.COMPLETED, result.failure_reason
+
+
+def test_target_mass_flow_resolves_rpm_and_records_target(
+    minimal_config: ExperimentConfig, tmp_path: Path
+) -> None:
+    def point(rpm: int, flow: float) -> FlowRateMeasurement:
+        return FlowRateMeasurement(rpm, 10.0, 9.0, 100.0, 1.0, flow, [], [])
+
+    model_path = tmp_path / "flow_rate.json"
+    save_flow_rate_calibration_model(
+        fit_calibration([point(200, 100.0), point(600, 300.0)]), model_path
+    )
+    cfg = minimal_config.model_copy(
+        update={
+            "sweep": minimal_config.sweep.model_copy(
+                update={
+                    "speeds_rpm": None,
+                    "target_mass_flows_g_per_h": [200.0],
+                    "hold_s": 0.1,
+                }
+            ),
+            "flow_rate": minimal_config.flow_rate.model_copy(update={"model_path": model_path}),
+        }
+    )
+    state = ExperimentState()
+    result = Orchestrator(config=cfg, devices=_build_devices(state), state=state).run()
+    assert result.status is ExperimentStatus.COMPLETED, result.failure_reason
+    step = next((result.experiment_dir.root / "steps").iterdir())
+    meta = json.loads((step / "step.json").read_text())
+    assert meta["set_speed_rpm"] == 400
+    assert meta["target_mass_flow_g_per_h"] == 200.0
+    header, row = (result.experiment_dir.root / "runs.csv").read_text().splitlines()
+    assert header.endswith("target_mass_flow_g_per_h")
+    assert row.endswith(";200.0")

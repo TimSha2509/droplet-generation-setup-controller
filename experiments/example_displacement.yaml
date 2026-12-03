@@ -1,28 +1,32 @@
-experiment_id: TEST_DoE_Timestamp_Glycerol_90
+experiment_id: TEST_DoE_260720_Glycerol_98
 nozzle_id: 2.5mm_A
 
 vibrometer:
   factor_um_per_v: 5120
 
 sweep:
-  speeds_rpm: [1125]
+  speeds_rpm: [600, 900, 1200]
   frequencies_hz: [3.0, 6.0, 10.0]
-  displacements_um: [2600.0, 2800,3000]
-  hold_s: 20
-  random: false
+  displacements_um: [3200, 4000, 4800]
+  hold_s: 120
+  random: true
 
 displacement:
   model_path: ./DATA/displacement_calibration.json
   max_voltage_table_path: W:\PROMOTION_SHARIFSOLTANI_VERKAPSELUNG_DFG_TH1817_9_1_MT\VIBROMETER\CALIBRATION_V2\MaxDisplacement_init.csv
   amplifier_gain: 2.0
-  calibration_start_hz: 3.0
-  calibration_stop_hz: 30.0
+  calibration_start_hz: 20.0
+  calibration_stop_hz: 34.0
   calibration_step_hz: 2.0
-  voltage_steps: 3
+  calibration_min_voltage_vpp: 0.5
+  voltage_steps: 6
   measurement_s: 10.0
   scope_interval_s: 0.5
   validation_enabled: true
   validation_threshold_percent: 10.0
+  validation_max_iterations: 8
+  validation_min_voltage_step_vpp: 0.01
+  allow_extrapolation: false
 
 timing:
   stabilization_rpm_change_s: 10

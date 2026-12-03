@@ -1,3 +1,4 @@
+import itertools
 from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -24,11 +25,15 @@ def _ok_response() -> MagicMock:
 
 def _v2_serial(*capture_responses: bytes) -> MagicMock:
     ser = MagicMock()
-    ser.readline.side_effect = [
-        b"READY shutter-v2\n",
-        b"OK ping cmd000001\n",
-        *capture_responses,
-    ]
+    ser.timeout = 0.1
+    ser.readline.side_effect = itertools.chain(
+        [
+            b"READY shutter-v2\n",
+            b"OK ping cmd000001\n",
+            *capture_responses,
+        ],
+        itertools.repeat(b""),
+    )
     return ser
 
 
@@ -61,6 +66,22 @@ def test_enter_waits_for_ready_and_pings_controller() -> None:
     serial_port.close.assert_called_once()
 
 
+def test_serial_timeout_stays_fixed_while_commands_run() -> None:
+    serial_port = _v2_serial(
+        b"OK press cmd000002\n",
+        b"OK release cmd000003\n",
+    )
+    with (
+        patch("droplet_lab.devices.camera_arduino.serial.Serial", return_value=serial_port) as ctor,
+        DigiCamArduinoCamera(shutter_port="COM7") as cam,
+    ):
+        cam.start_continuous_capture()
+        cam.stop_continuous_capture()
+
+    assert ctor.call_args.kwargs["timeout"] == 0.1
+    assert serial_port.timeout == 0.1
+
+
 def test_enter_ignores_noise_and_blank_lines_before_ready() -> None:
     serial_port = MagicMock()
     serial_port.readline.side_effect = [
@@ -80,11 +101,10 @@ def test_enter_ignores_noise_and_blank_lines_before_ready() -> None:
 
 def test_enter_requires_matching_ping_response() -> None:
     serial_port = MagicMock()
-    serial_port.readline.side_effect = [
-        b"READY shutter-v2\n",
-        b"OK ping old\n",
-        b"",
-    ]
+    serial_port.readline.side_effect = itertools.chain(
+        [b"READY shutter-v2\n", b"OK ping old\n"],
+        itertools.repeat(b""),
+    )
     with (
         patch("droplet_lab.devices.camera_arduino.serial.Serial", return_value=serial_port),
         pytest.raises(TimeoutError, match="ping response"),
