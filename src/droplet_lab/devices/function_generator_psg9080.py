@@ -20,6 +20,12 @@ from droplet_lab.config import MAX_AMPLITUDE_VPP
 
 __all__ = ["MAX_AMPLITUDE_VPP", "PSG9080Generator"]
 
+
+def command_units(value: float) -> int:
+    """PSG9080 uses integer millihertz and millivolts peak-to-peak."""
+    return round(value * 1000)
+
+
 _RESPONSE_READ_DELAY_S: Final[float] = 0.05
 _OPEN_SETTLE_S: Final[float] = 0.2
 
@@ -75,14 +81,14 @@ class PSG9080Generator:
         self._send(cmd)
 
     def set_frequency_hz(self, hz: float) -> None:
-        scaled = round(hz * 1000)
+        scaled = command_units(hz)
         cmd = f":w13={scaled},0." if self._channel == 1 else f":w14={scaled},0."
         self._send(cmd)
 
     def set_amplitude_vpp(self, vpp: float) -> None:
         if vpp > MAX_AMPLITUDE_VPP:
             raise ValueError(f"amplitude {vpp} Vpp exceeds hardware limit {MAX_AMPLITUDE_VPP} Vpp")
-        scaled = round(vpp * 1000)
+        scaled = command_units(vpp)
         cmd = f":w15={scaled}." if self._channel == 1 else f":w16={scaled}."
         self._send(cmd)
 

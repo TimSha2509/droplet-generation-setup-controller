@@ -231,6 +231,48 @@ def resolve_displacement(
     allow_extrapolation: bool = False,
 ) -> float:
     validate_calibration_model(model)
+    lower, upper = _frequency_curves(model, frequency_hz)
+    if lower is upper:
+        amplitude = _resolve_on_curve(lower, target_displacement_um, allow_extrapolation)
+        _ensure_safe_amplitude(amplitude, lower)
+        return amplitude
+    amplitude = _amplitude_at(
+        frequency_hz, target_displacement_um, lower, upper, allow_extrapolation
+    )
+    limit = _calibrated_voltage_limit(frequency_hz, lower, upper)
+    if amplitude > limit:
+        raise ValueError(
+            f"resolved amplitude {amplitude:.4g} Vpp exceeds safe limit "
+            f"{limit:.4g} Vpp at {frequency_hz:g} Hz"
+        )
+    return amplitude
+
+
+def predict_displacement_um(
+    model: CalibrationModel, *, frequency_hz: float, amplitude_vpp: float
+) -> float:
+    """Invert the same piecewise interpolation after command quantisation."""
+    validate_calibration_model(model)
+    lower, upper = _frequency_curves(model, frequency_hz)
+    if amplitude_vpp > _calibrated_voltage_limit(frequency_hz, lower, upper):
+        raise ValueError("amplitude exceeds the calibrated voltage limit")
+    lower_sizes = {m.median_displacement_um for m in lower.measurements}
+    upper_sizes = {m.median_displacement_um for m in upper.measurements}
+    support_min = max(min(lower_sizes), min(upper_sizes))
+    support_max = min(max(lower_sizes), max(upper_sizes))
+    knots = [
+        (_amplitude_at(frequency_hz, size, lower, upper), size)
+        for size in lower_sizes | upper_sizes
+        if support_min <= size <= support_max
+    ]
+    if not knots:
+        raise ValueError("calibration curves do not have common displacement support")
+    return _interpolate_by_frequency(amplitude_vpp, knots, label="commanded amplitude")
+
+
+def _frequency_curves(
+    model: CalibrationModel, frequency_hz: float
+) -> tuple[CalibrationCurve, CalibrationCurve]:
     curves = sorted(model.curves, key=lambda c: c.frequency_hz)
     if frequency_hz < curves[0].frequency_hz or frequency_hz > curves[-1].frequency_hz:
         raise ValueError(
@@ -238,40 +280,44 @@ def resolve_displacement(
             f"{curves[0].frequency_hz}..{curves[-1].frequency_hz} Hz"
         )
 
-    lower = curves[0]
-    upper = curves[-1]
     for index, curve in enumerate(curves):
         if curve.frequency_hz == frequency_hz:
-            amplitude = _resolve_on_curve(curve, target_displacement_um, allow_extrapolation)
-            _ensure_safe_amplitude(amplitude, curve)
-            return amplitude
+            return curve, curve
         if curve.frequency_hz > frequency_hz:
-            lower = curves[index - 1]
-            upper = curve
-            break
+            return curves[index - 1], curve
+    raise ValueError(f"invalid calibration frequency {frequency_hz}")
 
+
+def _amplitude_at(
+    frequency_hz: float,
+    target_displacement_um: float,
+    lower: CalibrationCurve,
+    upper: CalibrationCurve,
+    allow_extrapolation: bool = False,
+) -> float:
     lower_amp = _resolve_on_curve(lower, target_displacement_um, allow_extrapolation)
+    if lower is upper:
+        return lower_amp
     upper_amp = _resolve_on_curve(upper, target_displacement_um, allow_extrapolation)
-    amplitude = _linear_interpolate(
+    return _linear_interpolate(
         frequency_hz,
         lower.frequency_hz,
         lower_amp,
         upper.frequency_hz,
         upper_amp,
     )
-    interpolated_safe = _linear_interpolate(
+
+
+def _calibrated_voltage_limit(
+    frequency_hz: float, lower: CalibrationCurve, upper: CalibrationCurve
+) -> float:
+    return _linear_interpolate(
         frequency_hz,
         lower.frequency_hz,
         lower.safe_max_amplitude_vpp,
         upper.frequency_hz,
         upper.safe_max_amplitude_vpp,
     )
-    if amplitude > interpolated_safe:
-        raise ValueError(
-            f"resolved amplitude {amplitude:.4g} Vpp exceeds safe limit "
-            f"{interpolated_safe:.4g} Vpp at {frequency_hz:g} Hz"
-        )
-    return amplitude
 
 
 def resolve_sweep_displacements(cfg: ExperimentConfig) -> dict[tuple[float, float], float] | None:
@@ -315,8 +361,7 @@ def maximum_displacement_um(model: CalibrationModel, frequency_hz: float) -> flo
             f"{curves[0].frequency_hz:g}..{curves[-1].frequency_hz:g} Hz"
         )
     points = [
-        (curve.frequency_hz, curve.measurements[-1].median_displacement_um)
-        for curve in curves
+        (curve.frequency_hz, curve.measurements[-1].median_displacement_um) for curve in curves
     ]
     return _interpolate_by_frequency(frequency_hz, points, label="frequency")
 
@@ -717,7 +762,7 @@ def _render_calibration_graph(
     slope, intercept, r_squared = _linear_fit_with_r_squared(xs, ys)
     if r_squared < 0.95:
         logger.warning(
-            'low displacement calibration R2 at {} Hz: {:.6f} (threshold: 0.95)',
+            "low displacement calibration R2 at {} Hz: {:.6f} (threshold: 0.95)",
             curve.frequency_hz,
             r_squared,
         )

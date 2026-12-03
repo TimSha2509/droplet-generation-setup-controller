@@ -285,7 +285,12 @@ def test_full_sweep_writes_eight_combos_in_order(tmp_path: Path) -> None:
     base_cfg = _load_mini(tmp_path)
     cfg = base_cfg.model_copy(
         update={
-            "sweep": base_cfg.sweep.model_copy(update={"hold_s": 0.05}),
+            "sweep": base_cfg.sweep.model_copy(update={
+                "speeds_rpm": [1125, 1175],
+                "frequencies_hz": [5.0, 5.5],
+                "amplitudes_vpp": [2.0, 4.0],
+                "hold_s": 0.05,
+            }),
             "timing": base_cfg.timing.model_copy(
                 update={
                     "stabilization_rpm_change_s": 0.0,

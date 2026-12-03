@@ -155,6 +155,21 @@ def resolve_sweep_mass_flows(cfg: ExperimentConfig) -> dict[float, int] | None:
     }
 
 
+def measure_window_flow(
+    start_samples: list[WeightSample], end_samples: list[WeightSample]
+) -> tuple[float, WeightSample, WeightSample]:
+    """Mass flow in g/h using the selected weights and their actual sample times."""
+    start = _select_weight_sample(start_samples)
+    end = _select_weight_sample(end_samples)
+    elapsed = end.elapsed_s - start.elapsed_s
+    mass_loss = start.weight_g - end.weight_g
+    if not isfinite(elapsed) or elapsed <= 0:
+        raise ValueError("flow-rate measurement elapsed time must be positive")
+    if not isfinite(mass_loss) or mass_loss <= 0:
+        raise ValueError("flow-rate measurement mass difference must be positive")
+    return mass_loss / elapsed * 3600.0, start, end
+
+
 def run_flow_rate_calibration(
     *,
     cfg: ExperimentConfig,
@@ -179,7 +194,6 @@ def run_flow_rate_calibration(
                 set_simulated_rate(rpm)
             _sleep_and_advance(pump, scale, flow_cfg.pre_measurement_run_s)
             start_samples = _read_weight_window(pump, scale, flow_cfg, started_at)
-            start_sample = _select_weight_sample(start_samples)
             start_window_time = median(sample.elapsed_s for sample in start_samples)
             window_center_offset = (
                 (flow_cfg.median_samples - 1) * flow_cfg.median_sample_interval_s / 2.0
@@ -191,15 +205,9 @@ def run_flow_rate_calibration(
             if remaining > 0:
                 _sleep_and_advance(pump, scale, remaining)
             end_samples = _read_weight_window(pump, scale, flow_cfg, started_at)
-            end_sample = _select_weight_sample(end_samples)
+            flow, start_sample, end_sample = measure_window_flow(start_samples, end_samples)
             elapsed = end_sample.elapsed_s - start_sample.elapsed_s
-            if elapsed <= 0:
-                raise ValueError("flow-rate measurement elapsed time must be positive")
             mass_difference = start_sample.weight_g - end_sample.weight_g
-            if mass_difference <= 0:
-                raise ValueError(
-                    f"mass difference at {rpm} rpm must be positive, got {mass_difference:g} g"
-                )
             measurements.append(
                 FlowRateMeasurement(
                     set_speed_rpm=rpm,
@@ -207,7 +215,7 @@ def run_flow_rate_calibration(
                     end_weight_g=end_sample.weight_g,
                     measurement_s=elapsed,
                     mass_difference_g=mass_difference,
-                    mass_flow_g_per_h=mass_difference / elapsed * 3600.0,
+                    mass_flow_g_per_h=flow,
                     start_samples=start_samples,
                     end_samples=end_samples,
                 )

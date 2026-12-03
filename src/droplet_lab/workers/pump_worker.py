@@ -30,6 +30,7 @@ from droplet_lab.storage import (
 @dataclass(frozen=True, slots=True)
 class SetSpeedCommand:
     rpm: int
+    completed: threading.Event | None = None
 
 
 class PumpWorker:
@@ -65,7 +66,12 @@ class PumpWorker:
                 except queue.Empty:
                     cmd = None
                 if cmd is not None:
-                    self._pump.set_speed(cmd.rpm)
+                    if cmd.rpm == 0:
+                        self._pump.stop()
+                    else:
+                        self._pump.set_speed(cmd.rpm)
+                    if cmd.completed is not None:
+                        cmd.completed.set()
                     self._log.info("set speed -> {} rpm", cmd.rpm)
 
                 now = time.monotonic()

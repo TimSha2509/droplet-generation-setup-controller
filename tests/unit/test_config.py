@@ -337,5 +337,5 @@ def test_relative_displacements_are_fractions_up_to_one() -> None:
 
 def test_screening_yaml_validates() -> None:
     cfg = load_experiment(Path("experiments/DoE_Screening.yaml"))
-    assert cfg.sweep.measurement_frequencies_hz() == [2.8, 2.9, 3.0]
-    assert cfg.sweep.relative_displacements == [0.5, 1.0]
+    assert cfg.sweep.measurement_frequencies_hz() == [float(hz) for hz in range(8, 16)]
+    assert cfg.sweep.displacements_um == [5500, 10000]
